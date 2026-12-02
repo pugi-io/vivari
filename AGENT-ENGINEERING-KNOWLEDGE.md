@@ -5,8 +5,8 @@ This file preserves the detailed, accumulated implementation notes that previous
 # AGENTS.md
 
 Guidance for AI agents (and humans) working in this repo. Read this first, then
-read [`ARCHITECTURE.md`](../ARCHITECTURE.md) before touching the runtime, the
-protocol, or networking. [`roadmap.md`](../roadmap.md) is the chronological log of
+read [`ARCHITECTURE.md`](ARCHITECTURE.md) before touching the runtime, the
+protocol, or networking. [`roadmap.md`](roadmap.md) is the chronological log of
 what was built and *why* — search it before assuming something is missing.
 
 ---
@@ -26,7 +26,7 @@ fix is almost always "make our emulation match real Node," not "special-case the
 tool."
 
 For the full mental model (worker topology, syscall protocol, networking seams,
-event loop, native Wasm), read **[`ARCHITECTURE.md`](../ARCHITECTURE.md)**.
+event loop, native Wasm), read **[`ARCHITECTURE.md`](ARCHITECTURE.md)**.
 
 ---
 
@@ -5867,6 +5867,6 @@ supposed to make faster, with a control whose contents are deliberately unusable
 
 ## Where to look next
 
-- **How it works** → [`ARCHITECTURE.md`](../ARCHITECTURE.md)
-- **Why it was built this way / status per feature** → [`roadmap.md`](../roadmap.md)
+- **How it works** → [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- **Why it was built this way / status per feature** → [`roadmap.md`](roadmap.md)
 - **Background research** → `research.md`
