@@ -16,6 +16,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { resolveProjectDirectory, templateLanguageSuffix } from "@/lib/project-directory";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TemplateCategory, TemplateDef } from "@/vv/templates";
@@ -508,7 +509,9 @@ function useQueuedCreate(effectiveDir: string) {
     onOpenChange(o);
   };
 
-  const label = queued ? "Waiting for the runtime…" : inFlight ? "Creating…" : "Create";
+  let label = "Create";
+  if (inFlight) label = "Creating…";
+  if (queued) label = "Waiting for the runtime…";
   return { busy, queued, inFlight, lateError, label, reset, guardClose, run };
 }
 
@@ -518,7 +521,7 @@ function NewBlankDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const [dir, setDir] = useState("");
   const [dirTouched, setDirTouched] = useState(false);
 
-  const effectiveDir = dirTouched ? dir : name.trim() ? c.defaultDirFor(name) : "";
+  const effectiveDir = resolveProjectDirectory(name, dir, dirTouched, (value) => c.defaultDirFor(value));
   const { busy, inFlight, lateError, label, reset, guardClose, run } = useQueuedCreate(effectiveDir);
   // Every close route funnels through Dialog's onOpenChange — the Cancel button,
   // Escape and click-outside — so the cancel policy belongs here rather than on
@@ -612,7 +615,7 @@ function NewTemplateDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   const [dirTouched, setDirTouched] = useState(false);
   const [runInit, setRunInit] = useState(true);
 
-  const effectiveDir = dirTouched ? dir : name.trim() ? c.defaultDirFor(name) : "";
+  const effectiveDir = resolveProjectDirectory(name, dir, dirTouched, (value) => c.defaultDirFor(value));
   const { busy, inFlight, lateError, label, reset, guardClose, run } = useQueuedCreate(effectiveDir);
   const close = guardClose(onOpenChange);
 
@@ -631,8 +634,7 @@ function NewTemplateDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 
   const pick = (t: TemplateDef) => {
     setSelected(t);
-    const langSlug =
-      t.manifest.language === "TypeScript" ? "ts" : t.manifest.language === "Python" ? "py" : "js";
+    const langSlug = templateLanguageSuffix(t.manifest.language);
     const suggested = `${t.manifest.framework}-${langSlug}-app`;
     setName(suggested);
     setDirTouched(false);
