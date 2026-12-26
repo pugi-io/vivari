@@ -35,6 +35,7 @@ import {
   MYPY_PACKAGES,
   ruffMarkersFrom,
 } from "../../../runtime/builtins/python-lsp.js";
+import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 
 // Progress goes to the host as `state` messages, never to stdout: this worker has
 // no terminal, and Pyodide's default loader messages would otherwise be written
@@ -49,6 +50,8 @@ let blackLoaded = false;
 let blackError = null;
 let mypyLoaded = false;
 let mypyError = null;
+// ~11 MB of wasm: limits on silence only, so a slow link still gets it.
+const RUFF_LIMITS = { headersMs: 30_000, idleMs: 60_000 };
 let ruff = null; // the ruff Workspace, once its wasm is in
 let ruffError = null;
 
@@ -147,7 +150,7 @@ async function ensureRuff(ruffUrl) {
     if (!ruffUrl) throw new Error("no vendored ruff (VV_RUFF_URL is unset for this build)");
     const [mod, wasm] = await Promise.all([
       import(/* @vite-ignore */ ruffUrl + "ruff_wasm.js"),
-      fetch(ruffUrl + "ruff_wasm_bg.wasm").then((r) => {
+      fetchWithStallLimit(ruffUrl + "ruff_wasm_bg.wasm", RUFF_LIMITS).then((r) => {
         if (!r.ok) throw new Error("fetching the ruff wasm returned HTTP " + r.status);
         return r.arrayBuffer();
       }),

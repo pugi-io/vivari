@@ -29,6 +29,7 @@ import { ensureRealCorepack } from "../../../kernel-host/load-real-corepack.js";
 import { ensureRealTsgo } from "../../../kernel-host/load-real-tsgo.js";
 import { hashDepKey, decodeShippedSnapshot } from "../../../kernel-host/dep-cache.js";
 import { fitsSharedWindow } from "../../../protocol/syscall.js";
+import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 
 const post = (type, extra) => self.postMessage({ type, ...extra });
 
@@ -143,13 +144,21 @@ function vendorUrl(name: string): string {
 // (cheap, sync, no network) instead of re-fetching + re-compiling the bytes on
 // every spawn. Combined with lazy instantiation in the process (only on first
 // real zlib/crypto use), a process that never compresses/hashes pays nothing.
+// Small files, so a total limit: a synthetic Response (stall-fetch) would cost
+// the browser's compiled-code cache.
+const WASM_TIMEOUT_MS = 60_000;
+const MANIFEST_TIMEOUT_MS = 10_000;
+// Large downloads: limits on silence only.
+const SNAPSHOT_LIMITS = { headersMs: 30_000, idleMs: 30_000 };
+const ASSET_LIMITS = { headersMs: 30_000, idleMs: 60_000 };
+
 async function compileWasmModule(url) {
   try {
     // Streaming compile (server sends application/wasm) — one fetch, one compile.
-    return await WebAssembly.compileStreaming(fetch(url));
+    return await WebAssembly.compileStreaming(fetch(url, { signal: AbortSignal.timeout(WASM_TIMEOUT_MS) }));
   } catch {
     try {
-      const bytes = await (await fetch(url)).arrayBuffer();
+      const bytes = await (await fetch(url, { signal: AbortSignal.timeout(WASM_TIMEOUT_MS) })).arrayBuffer();
       return await WebAssembly.compile(bytes);
     } catch {
       return null; // codec unavailable → process falls back (pure-JS hashes, no zlib)
@@ -816,8 +825,10 @@ function loadDepCacheManifest() {
       // 0 until a response arrives, which is what separates a transport failure
       // from an HTTP one further down.
       let status = 0;
+      // Kept to ask afterwards: a browser may reject a cut body with AbortError, not the signal's TimeoutError.
+      const limit = AbortSignal.timeout(MANIFEST_TIMEOUT_MS);
       try {
-        const r = await fetch(vendorUrl(DEPCACHE_MANIFEST));
+        const r = await fetch(vendorUrl(DEPCACHE_MANIFEST), { signal: limit });
         status = r.status;
         // A miss is also what an SPA index.html fallback looks like — served 200
         // with HTML — which is why the parse is inside the try rather than after
@@ -831,7 +842,8 @@ function loadDepCacheManifest() {
           manifest: DEPCACHE_MANIFEST,
           fix: "npm run vendor:depcache",
           produces: "snapshots",
-          status,
+          // A body cut by the time limit is a failed fetch, not a build without the file.
+          status: limit.aborted ? 0 : status,
           err,
         });
       }
@@ -955,7 +967,7 @@ async function tryFetchShippedSnapshot(key: string, pm: string): Promise<boolean
   post("log", { line: `  [depcache] fetching prebuilt node_modules for ${pm}${mb}…`, dim: true });
   const t0 = Date.now();
   try {
-    const r = await fetch(vendorUrl(entry.asset));
+    const r = await fetchWithStallLimit(vendorUrl(entry.asset), SNAPSHOT_LIMITS);
     if (!r.ok) {
       post("log", { line: `  [depcache] prebuilt snapshot unavailable (HTTP ${r.status}) — installing normally.`, dim: true });
       return false;
@@ -1984,7 +1996,7 @@ async function boot() {
 // the asset isn't served (in which case the tool simply isn't installed — same as
 // a missing npm).
 async function fetchVendorAsset(assetPath: string): Promise<Uint8Array | null> {
-  const r = await fetch(vendorUrl(assetPath));
+  const r = await fetchWithStallLimit(vendorUrl(assetPath), ASSET_LIMITS);
   if (!r.ok) return null;
   return new Uint8Array(await r.arrayBuffer());
 }
