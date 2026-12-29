@@ -1003,6 +1003,34 @@ function isStudioClient(href) {
 // a still-cached asset is byte-identical — no need to refetch. That keeps SW
 // reinstalls (e.g. DevTools "Update on reload", which re-runs install on every
 // navigation) free instead of re-downloading ~1 MB of bundles each time.
+// Per file: given up when nothing arrives for this long (a hung request would
+// hold the install open). No limit on a slow file that keeps coming. A classic
+// script, so it cannot import kernel-host/stall-fetch.js.
+const PRECACHE_IDLE_MS = 30000;
+
+async function precacheOne(cache, url) {
+  const controller = new AbortController();
+  let timer;
+  const restart = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new DOMException("no data in time", "TimeoutError")), PRECACHE_IDLE_MS);
+  };
+  restart();
+  try {
+    const resp = await fetch(url, { cache: "reload", signal: controller.signal });
+    if (!resp.ok) throw new Error("status " + resp.status);
+    const watch = new TransformStream({
+      transform(chunk, out) {
+        restart();
+        out.enqueue(chunk);
+      },
+    });
+    await cache.put(url, new Response(resp.body && resp.body.pipeThrough(watch), resp));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function precache() {
   const cache = await caches.open(CACHE_NAME);
   let fetched = 0;
@@ -1015,9 +1043,7 @@ async function precache() {
         return;
       }
       try {
-        const resp = await fetch(url, { cache: "reload" });
-        if (!resp.ok) throw new Error("status " + resp.status);
-        await cache.put(url, resp.clone());
+        await precacheOne(cache, url);
         fetched++;
       } catch (err) {
         failed++;

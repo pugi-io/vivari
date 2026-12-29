@@ -10,6 +10,7 @@
 // not involved.
 
 import { gunzip } from "../../../kernel-host/archive.js";
+import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 import { parseTar, stripFirstSegment } from "../../../kernel-host/tar.js";
 import type { FileTree, ImportTree } from "./controller";
 
@@ -20,6 +21,10 @@ export type ProgressFn = (done: number, total: number, phase: string) => void;
 const MAX_FILES = 2000;
 const MAX_BYTES = 50 * 1024 * 1024;
 const CONCURRENCY = 12;
+
+// Silence limits, never a total: a big file on a slow link goes on.
+const METADATA_LIMITS = { headersMs: 30_000, idleMs: 30_000 };
+const DOWNLOAD_LIMITS = { headersMs: 30_000, idleMs: 60_000 };
 
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const GH_API = "https://api.github.com";
@@ -68,7 +73,7 @@ export function parseGithubSpec(input: string): { owner: string; repo: string; r
 }
 
 async function ghJson(url: string): Promise<Response> {
-  const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+  const res = await fetchWithStallLimit(url, METADATA_LIMITS, { headers: { Accept: "application/vnd.github+json" } });
   if (res.status === 404) throw new Error("Repository not found (it may be private or misspelled).");
   if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") {
     throw new Error("GitHub API rate limit reached — please try again later.");
@@ -110,7 +115,7 @@ export async function fetchGithubRepo(
   const total = kept.length;
   onProgress?.(0, total, "Downloading files…");
   const files: FileTree = await mapPool(kept, CONCURRENCY, async (b) => {
-    const res = await fetch(`${GH_RAW}/${owner}/${repo}/${encodeURIComponent(ref!)}/${encPath(b.path)}`);
+    const res = await fetchWithStallLimit(`${GH_RAW}/${owner}/${repo}/${encodeURIComponent(ref!)}/${encPath(b.path)}`, DOWNLOAD_LIMITS);
     if (!res.ok) throw new Error(`Failed to download ${b.path} (HTTP ${res.status}).`);
     const buf = new Uint8Array(await res.arrayBuffer());
     onProgress?.(++done, total, "Downloading files…");
@@ -137,7 +142,7 @@ export async function fetchNpmPackage(
 ): Promise<RemoteTree> {
   const { name } = spec;
   onProgress?.(0, 0, "Resolving package…");
-  const metaRes = await fetch(`${NPM_REGISTRY}/${name}`);
+  const metaRes = await fetchWithStallLimit(`${NPM_REGISTRY}/${name}`, METADATA_LIMITS);
   if (metaRes.status === 404) throw new Error(`Package "${name}" not found on npm.`);
   if (!metaRes.ok) throw new Error(`npm request failed (HTTP ${metaRes.status}).`);
   const meta = await metaRes.json();
@@ -152,7 +157,7 @@ export async function fetchNpmPackage(
   if (!tarball) throw new Error(`Could not resolve a version for "${name}".`);
 
   onProgress?.(0, 0, "Downloading tarball…");
-  const tgzRes = await fetch(tarball);
+  const tgzRes = await fetchWithStallLimit(tarball, DOWNLOAD_LIMITS);
   if (!tgzRes.ok) throw new Error(`Failed to download tarball (HTTP ${tgzRes.status}).`);
   const gz = new Uint8Array(await tgzRes.arrayBuffer());
 
