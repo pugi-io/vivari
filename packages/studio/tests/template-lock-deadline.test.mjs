@@ -28,6 +28,9 @@ async function lockWith(fetch) {
   const lines = [];
   const ctx = {
     AbortSignal,
+    AbortController,
+    setTimeout,
+    clearTimeout,
     fetch,
     TEMPLATE_LOCK_MANIFEST: "vendor/locks/index.json",
     TEMPLATE_LOCK_BUDGET_MS: 100,
