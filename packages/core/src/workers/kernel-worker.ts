@@ -29,7 +29,7 @@ import { ensureRealCorepack } from "../../../kernel-host/load-real-corepack.js";
 import { ensureRealTsgo } from "../../../kernel-host/load-real-tsgo.js";
 import { hashDepKey, decodeShippedSnapshot } from "../../../kernel-host/dep-cache.js";
 import { fitsSharedWindow } from "../../../protocol/syscall.js";
-import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
+import { discardBody, fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 
 const post = (type, extra) => self.postMessage({ type, ...extra });
 
@@ -144,7 +144,8 @@ function vendorUrl(name: string): string {
 // (cheap, sync, no network) instead of re-fetching + re-compiling the bytes on
 // every spawn. Combined with lazy instantiation in the process (only on first
 // real zlib/crypto use), a process that never compresses/hashes pays nothing.
-// Small files, so a total limit: a synthetic Response (stall-fetch) would cost
+// Small files (release build before wasm-bindgen: codec about 1.2 MB, crypto
+// about 1.6 MB), so a total limit: a synthetic Response (stall-fetch) would cost
 // the browser's compiled-code cache.
 const WASM_TIMEOUT_MS = 60_000;
 const MANIFEST_TIMEOUT_MS = 10_000;
@@ -969,6 +970,7 @@ async function tryFetchShippedSnapshot(key: string, pm: string): Promise<boolean
   try {
     const r = await fetchWithStallLimit(vendorUrl(entry.asset), SNAPSHOT_LIMITS);
     if (!r.ok) {
+      discardBody(r);
       post("log", { line: `  [depcache] prebuilt snapshot unavailable (HTTP ${r.status}) — installing normally.`, dim: true });
       return false;
     }
@@ -1997,7 +1999,10 @@ async function boot() {
 // a missing npm).
 async function fetchVendorAsset(assetPath: string): Promise<Uint8Array | null> {
   const r = await fetchWithStallLimit(vendorUrl(assetPath), ASSET_LIMITS);
-  if (!r.ok) return null;
+  if (!r.ok) {
+    discardBody(r);
+    return null;
+  }
   return new Uint8Array(await r.arrayBuffer());
 }
 

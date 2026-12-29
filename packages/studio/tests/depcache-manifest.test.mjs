@@ -10,7 +10,8 @@ import vm from "node:vm";
 const WORKER_SRC = new URL("../../core/src/workers/kernel-worker.ts", import.meta.url);
 
 function loadWith(json) {
-  const source = readFileSync(WORKER_SRC, "utf8");
+  // A checkout with CRLF line endings must cut the function at the same place.
+  const source = readFileSync(WORKER_SRC, "utf8").replace(/\r\n/g, "\n");
   const start = source.indexOf("function loadDepCacheManifest()");
   const end = source.indexOf("\n}\n", start);
   assert.ok(start >= 0 && end > start, "loadDepCacheManifest not found in kernel-worker.ts");

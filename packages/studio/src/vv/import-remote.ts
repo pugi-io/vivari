@@ -10,7 +10,7 @@
 // not involved.
 
 import { gunzip } from "../../../kernel-host/archive.js";
-import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
+import { discardBody, fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 import { parseTar, stripFirstSegment } from "../../../kernel-host/tar.js";
 import type { FileTree, ImportTree } from "./controller";
 
@@ -74,12 +74,13 @@ export function parseGithubSpec(input: string): { owner: string; repo: string; r
 
 async function ghJson(url: string): Promise<Response> {
   const res = await fetchWithStallLimit(url, METADATA_LIMITS, { headers: { Accept: "application/vnd.github+json" } });
+  if (res.ok) return res;
+  discardBody(res);
   if (res.status === 404) throw new Error("Repository not found (it may be private or misspelled).");
   if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") {
     throw new Error("GitHub API rate limit reached — please try again later.");
   }
-  if (!res.ok) throw new Error(`GitHub request failed (HTTP ${res.status}).`);
-  return res;
+  throw new Error(`GitHub request failed (HTTP ${res.status}).`);
 }
 
 export async function fetchGithubRepo(
@@ -116,7 +117,10 @@ export async function fetchGithubRepo(
   onProgress?.(0, total, "Downloading files…");
   const files: FileTree = await mapPool(kept, CONCURRENCY, async (b) => {
     const res = await fetchWithStallLimit(`${GH_RAW}/${owner}/${repo}/${encodeURIComponent(ref!)}/${encPath(b.path)}`, DOWNLOAD_LIMITS);
-    if (!res.ok) throw new Error(`Failed to download ${b.path} (HTTP ${res.status}).`);
+    if (!res.ok) {
+      discardBody(res);
+      throw new Error(`Failed to download ${b.path} (HTTP ${res.status}).`);
+    }
     const buf = new Uint8Array(await res.arrayBuffer());
     onProgress?.(++done, total, "Downloading files…");
     return { path: b.path, bytes: buf };
@@ -143,8 +147,11 @@ export async function fetchNpmPackage(
   const { name } = spec;
   onProgress?.(0, 0, "Resolving package…");
   const metaRes = await fetchWithStallLimit(`${NPM_REGISTRY}/${name}`, METADATA_LIMITS);
-  if (metaRes.status === 404) throw new Error(`Package "${name}" not found on npm.`);
-  if (!metaRes.ok) throw new Error(`npm request failed (HTTP ${metaRes.status}).`);
+  if (!metaRes.ok) {
+    discardBody(metaRes);
+    if (metaRes.status === 404) throw new Error(`Package "${name}" not found on npm.`);
+    throw new Error(`npm request failed (HTTP ${metaRes.status}).`);
+  }
   const meta = await metaRes.json();
   const tags = meta["dist-tags"] || {};
   const versions = meta.versions || {};
@@ -158,7 +165,10 @@ export async function fetchNpmPackage(
 
   onProgress?.(0, 0, "Downloading tarball…");
   const tgzRes = await fetchWithStallLimit(tarball, DOWNLOAD_LIMITS);
-  if (!tgzRes.ok) throw new Error(`Failed to download tarball (HTTP ${tgzRes.status}).`);
+  if (!tgzRes.ok) {
+    discardBody(tgzRes);
+    throw new Error(`Failed to download tarball (HTTP ${tgzRes.status}).`);
+  }
   const gz = new Uint8Array(await tgzRes.arrayBuffer());
 
   onProgress?.(0, 0, "Unpacking…");

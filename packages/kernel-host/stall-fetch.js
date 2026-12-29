@@ -52,3 +52,9 @@ export async function fetchWithStallLimit(url, { headersMs, idleMs }, init = {})
   });
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
+
+// For a caller that gives up on an answer (an error status): drops the body it
+// will not read, and with it the download behind it.
+export function discardBody(res) {
+  res.body?.cancel().catch(() => {});
+}

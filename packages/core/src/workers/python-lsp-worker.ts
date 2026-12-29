@@ -35,7 +35,7 @@ import {
   MYPY_PACKAGES,
   ruffMarkersFrom,
 } from "../../../runtime/builtins/python-lsp.js";
-import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
+import { discardBody, fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 
 // Progress goes to the host as `state` messages, never to stdout: this worker has
 // no terminal, and Pyodide's default loader messages would otherwise be written
@@ -151,7 +151,10 @@ async function ensureRuff(ruffUrl) {
     const [mod, wasm] = await Promise.all([
       import(/* @vite-ignore */ ruffUrl + "ruff_wasm.js"),
       fetchWithStallLimit(ruffUrl + "ruff_wasm_bg.wasm", RUFF_LIMITS).then((r) => {
-        if (!r.ok) throw new Error("fetching the ruff wasm returned HTTP " + r.status);
+        if (!r.ok) {
+          discardBody(r);
+          throw new Error("fetching the ruff wasm returned HTTP " + r.status);
+        }
         return r.arrayBuffer();
       }),
     ]);
