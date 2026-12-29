@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { afterEach, test } from "node:test";
-import { fetchWithStallLimit } from "../../kernel-host/stall-fetch.js";
+import { discardBody, fetchWithStallLimit } from "../../kernel-host/stall-fetch.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -66,4 +66,26 @@ test("the caller's own signal still cancels, before and after the answer", async
   const res = await fetchWithStallLimit("/a", { headersMs: 5000, idleMs: 5000 }, { signal: late.signal });
   setTimeout(() => late.abort(), 150);
   await assert.rejects(res.arrayBuffer(), { name: "AbortError" });
+});
+
+test("discarding an error answer's body cancels the download behind it", async () => {
+  let cancelled = false;
+  globalThis.fetch = async () =>
+    new Response(new ReadableStream({ cancel: () => void (cancelled = true) }), { status: 503 });
+  const res = await fetchWithStallLimit("/a", LIMITS);
+  assert.equal(res.ok, false);
+  discardBody(res);
+  await wait(10);
+  assert.equal(cancelled, true);
+});
+
+test("discarding is safe for an answer with no body, and for one whose download already failed", async () => {
+  discardBody(new Response(null, { status: 404 }));
+  serve(0, { stall: true });
+  const caller = new AbortController();
+  const res = await fetchWithStallLimit("/a", { headersMs: 5000, idleMs: 5000 }, { signal: caller.signal });
+  caller.abort();
+  await wait(10);
+  discardBody(res);
+  await wait(10);
 });

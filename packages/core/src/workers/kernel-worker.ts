@@ -29,7 +29,7 @@ import { ensureRealCorepack } from "../../../kernel-host/load-real-corepack.js";
 import { ensureRealTsgo } from "../../../kernel-host/load-real-tsgo.js";
 import { hashDepKey, decodeShippedSnapshot } from "../../../kernel-host/dep-cache.js";
 import { fitsSharedWindow } from "../../../protocol/syscall.js";
-import { fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
+import { discardBody, fetchWithStallLimit } from "../../../kernel-host/stall-fetch.js";
 
 const post = (type, extra) => self.postMessage({ type, ...extra });
 
@@ -145,7 +145,8 @@ function vendorUrl(name: string): string {
 // every spawn. Combined with lazy instantiation in the process (only on first
 // real zlib/crypto use), a process that never compresses/hashes pays nothing.
 // Small files, so a total limit: a synthetic Response (stall-fetch) would cost
-// the browser's compiled-code cache.
+// the browser's compiled-code cache. For scale, the cargo release builds that
+// wasm-pack starts from are about 1.2 MB (codec) and 1.6 MB (crypto).
 const WASM_TIMEOUT_MS = 60_000;
 const MANIFEST_TIMEOUT_MS = 10_000;
 // Large downloads: limits on silence only.
@@ -833,7 +834,10 @@ function loadDepCacheManifest() {
         // A miss is also what an SPA index.html fallback looks like — served 200
         // with HTML — which is why the parse is inside the try rather than after
         // an `r.ok` check that would pass.
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) {
+          discardBody(r);
+          throw new Error(`HTTP ${r.status}`);
+        }
         depCacheManifest = await r.json();
       } catch (err) {
         depCacheManifest = null;
@@ -876,7 +880,10 @@ function loadTemplateLockManifest(deadline: number) {
         status = r.status;
         // A miss here is also what an SPA index.html fallback looks like, which
         // is why the parse is inside the try rather than after an `r.ok` check.
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) {
+          discardBody(r);
+          throw new Error(`HTTP ${r.status}`);
+        }
         templateLockManifest = await r.json();
       } catch (err) {
         templateLockManifest = null;
@@ -885,7 +892,8 @@ function loadTemplateLockManifest(deadline: number) {
           manifest: TEMPLATE_LOCK_MANIFEST,
           fix: "npm run vendor:locks",
           produces: "lockfiles",
-          status,
+          // A body cut by the deadline is a failed fetch, not a build without the file.
+          status: err?.name === "TimeoutError" || err?.name === "AbortError" ? 0 : status,
           err,
         });
       }
@@ -898,14 +906,12 @@ function loadTemplateLockManifest(deadline: number) {
 /**
  * `fetch` bounded by an absolute deadline rather than a per-call duration, so a
  * sequence of them shares one budget. Rejects without touching the network once
- * the deadline has passed.
+ * the deadline has passed. The limit stays on the answer's body too.
  */
 function fetchByDeadline(url: string, deadline: number) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(new Error("lock budget exhausted"));
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), remaining);
-  return fetch(url, { signal: ac.signal }).finally(() => clearTimeout(timer));
+  return fetch(url, { signal: AbortSignal.timeout(remaining) });
 }
 
 /**
@@ -929,7 +935,10 @@ async function fetchTemplateLock(id: string): Promise<string | null> {
     if (!entry || !entry.asset) return null;
     asset = entry.asset;
     const r = await fetchByDeadline(vendorUrl(asset), deadline);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) {
+      discardBody(r);
+      throw new Error(`HTTP ${r.status}`);
+    }
     const text = await r.text();
     // An SPA fallback answers 200 with HTML. Requiring it to parse as an object
     // with `lockfileVersion` is what keeps that out of a project root, where npm
@@ -969,6 +978,7 @@ async function tryFetchShippedSnapshot(key: string, pm: string): Promise<boolean
   try {
     const r = await fetchWithStallLimit(vendorUrl(entry.asset), SNAPSHOT_LIMITS);
     if (!r.ok) {
+      discardBody(r);
       post("log", { line: `  [depcache] prebuilt snapshot unavailable (HTTP ${r.status}) — installing normally.`, dim: true });
       return false;
     }
@@ -1997,7 +2007,10 @@ async function boot() {
 // a missing npm).
 async function fetchVendorAsset(assetPath: string): Promise<Uint8Array | null> {
   const r = await fetchWithStallLimit(vendorUrl(assetPath), ASSET_LIMITS);
-  if (!r.ok) return null;
+  if (!r.ok) {
+    discardBody(r);
+    return null;
+  }
   return new Uint8Array(await r.arrayBuffer());
 }
 

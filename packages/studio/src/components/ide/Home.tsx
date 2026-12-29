@@ -381,14 +381,11 @@ function useDirValidation(dir: string, enabled: boolean) {
  * Far above any legitimate create, so that reaching it means the runtime is
  * wedged rather than merely slow.
  *
- * Sized against the one component that is genuinely unbounded. The kernel gives
- * the whole template-lock acquisition a single 8s deadline, but that deadline
- * covers response HEADERS only: `fetchByDeadline` clears its abort timer when the
- * fetch promise settles, so the `await r.text()` after it is unbounded, and an
- * edge that answers 200 and then stalls the body wedges `vv-create-project` with
- * a perfectly healthy worker. Nothing else in the span is long — the boot wait is
- * awaited before the `try`, and the install and the dev-server start are not
- * awaited at all — so the lawful worst case is well inside 15s.
+ * Sized against the longest bounded step. The kernel gives the whole
+ * template-lock acquisition a single 8s deadline, headers and bodies. Nothing
+ * else in the span is long — the boot wait is awaited before the `try`, and the
+ * install and the dev-server start are not awaited at all — so the lawful worst
+ * case is well inside 15s.
  *
  * No copy of the kernel's constant lives here deliberately: it is in another
  * package, and a duplicate that drifted could silently tighten this to below a
